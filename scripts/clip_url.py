@@ -21,6 +21,17 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 
+def _is_x_status(url: str) -> bool:
+    try:
+        p = urlparse(url)
+        host = (p.netloc or "").lower()
+        if host in {"x.com", "www.x.com", "twitter.com", "www.twitter.com"} and "/status/" in (p.path or ""):
+            return True
+    except Exception:
+        return False
+    return False
+
+
 def _slugify(s: str, max_len: int = 80) -> str:
     s = s.strip().lower()
     s = re.sub(r"\s+", " ", s)
@@ -53,6 +64,26 @@ def _fetch_html(url: str, timeout: int = 20) -> str:
             return data.decode(charset, errors="replace")
         except LookupError:
             return data.decode("utf-8", errors="replace")
+
+
+def _fetch_html_curl(url: str, timeout: int = 30) -> str:
+    """Curl fallback for environments where higher-level fetch is blocked."""
+    import subprocess
+
+    out = subprocess.check_output(
+        [
+            "curl",
+            "-L",
+            "-sS",
+            "--max-time",
+            str(timeout),
+            "-A",
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122 Safari/537.36",
+            url,
+        ],
+        stderr=subprocess.STDOUT,
+    )
+    return out.decode("utf-8", errors="replace")
 
 
 def _html_to_text(html: str) -> str:
@@ -105,11 +136,44 @@ def main() -> int:
 
     raw_text = ""
     if not args.no_fetch:
-        try:
-            html = _fetch_html(args.url)
-            raw_text = _html_to_text(html)
-        except Exception as e:
-            raw_text = f"(Failed to fetch/extract content: {e})"
+        # Special case: X status pages are dynamic; prefer Playwright helper if available.
+        if _is_x_status(args.url):
+            try:
+                import json
+                import subprocess
+
+                helper = Path(__file__).parent / "fetch_x_playwright.py"
+                if helper.exists():
+                    out = subprocess.check_output(
+                        [sys.executable, str(helper), "--url", args.url],
+                        stderr=subprocess.STDOUT,
+                    ).decode("utf-8", errors="replace")
+                    data = json.loads(out)
+                    if data.get("ok") and data.get("text"):
+                        raw_text = data.get("text", "").strip()
+                        # include a minimal header for context
+                        meta_bits = []
+                        if data.get("handle"):
+                            meta_bits.append(str(data.get("handle")))
+                        if data.get("timestamp"):
+                            meta_bits.append(str(data.get("timestamp")))
+                        if meta_bits:
+                            raw_text = "\n".join(["(" + " · ".join(meta_bits) + ")", "", raw_text])
+            except Exception:
+                # Fall through to HTML extraction.
+                pass
+
+        if not raw_text:
+            try:
+                html = _fetch_html(args.url)
+                raw_text = _html_to_text(html)
+            except Exception as e1:
+                # curl fallback (useful when higher-level fetch is blocked)
+                try:
+                    html = _fetch_html_curl(args.url)
+                    raw_text = _html_to_text(html)
+                except Exception as e2:
+                    raw_text = f"(Failed to fetch/extract content: {e1}; curl fallback failed: {e2})"
 
     safe_title = _slugify(title)
     filename = f"{date_str}-{safe_title}.md"

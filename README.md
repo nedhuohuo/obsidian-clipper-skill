@@ -43,7 +43,19 @@ python3 skills/obsidian-clipper/scripts/clip_url.py \
 ## 抓取失败怎么办
 
 有些站点会反爬/要求登录/动态渲染。
-- 能直接抓取：我会直接抓
-- 抓不到：我会提示你，并建议你把正文复制给我，或换一个可访问的镜像链接
+
+默认抓取策略：
+- 优先：OpenClaw 内置抓取（如 web_fetch）
+- 回退：`curl` 抓 HTML → 提取可读正文
+- 仍失败：提示你复制正文/发截图/提供镜像链接
+
+### X（x.com / twitter.com）特殊说明
+X 的正文通常是动态加载的，单纯抓 HTML 经常拿不到推文文本。
+
+obsidian-clipper 已加入一个可选的 **Playwright（有头/无头）抓取助手**：
+- 脚本：`scripts/fetch_x_playwright.py`
+- 依赖（你自行安装）：
+  - `pip install playwright`
+  - `playwright install chromium`
 
 更多排障笔记见：`references/extraction-notes.md`
